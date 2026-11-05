@@ -18,6 +18,7 @@ namespace Lithen {
 
 		glm::mat4 GetViewMatrix() const;
 		glm::mat4 GetProjectionMatrix() const;
+		const glm::vec3& GetPosition() const { return m_Position; }
 
 	private:
 		void updateVectors();

@@ -26,7 +26,8 @@ namespace Lithen {
 		Renderer(Window& window, const VKContext& vkContext);
 		~Renderer();
 
-		void DrawFrame(const Camera& camera);
+		void DrawFrame(const Camera& camera, const glm::vec4& lightPos, const glm::vec4& lightColor);
+		void BakeScene();
 
 		std::vector<GameObject>& GetGameObjects() { return m_GameObjects; }
 

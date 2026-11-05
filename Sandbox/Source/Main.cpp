@@ -2,6 +2,7 @@
 
 #include <imgui.h>
 
+#include <memory>
 #include <string>
 #include <iostream>
 
@@ -10,6 +11,31 @@ int main(int argc, char** argv)
 	try
 	{
 		Lithen::Engine engine;
+
+		auto roomModel = std::make_shared<Lithen::Model>(engine.GetContext(), "Models/viking_room.glb");
+		auto roomTexture = std::make_shared<Lithen::Texture>(Lithen::Texture::LoadFromFile(engine.GetContext(), "Textures/viking_room.ktx2"));
+
+		auto cubeModel = std::make_shared<Lithen::Model>(engine.GetContext(), "Models/cube.glb");
+		auto cubeTexture = std::make_shared<Lithen::Texture>(Lithen::Texture::LoadFromFile(engine.GetContext(), "Textures/cube.ktx2"));
+
+		auto monkeyModel = std::make_shared<Lithen::Model>(engine.GetContext(), "Models/monkey.glb");
+		auto monkeyTexture = std::make_shared<Lithen::Texture>(Lithen::Texture::LoadFromFile(engine.GetContext(), "Textures/monkey.ktx2"));
+
+		Lithen::GameObject obj1{ roomModel, roomTexture };
+		obj1.GetTransform().Translation = { 0.0f, 0.0f, 0.0f };
+
+		Lithen::GameObject obj2{ cubeModel, cubeTexture };
+		obj2.GetTransform().Translation = { 2.0f, 0.0f, 0.0f };
+
+		Lithen::GameObject obj3{ monkeyModel, monkeyTexture };
+		obj3.GetTransform().Translation = { -2.0f, 0.0f, 0.0f };
+
+		engine.GetGameObjects().push_back(std::move(obj1));
+		engine.GetGameObjects().push_back(std::move(obj2));
+		engine.GetGameObjects().push_back(std::move(obj3));
+
+		engine.BakeScene();
+
 		Lithen::Camera camera{ glm::vec3{ 0.0f, 4.0f, 3.0f }, 45.0f, engine.GetWindowAspectRatio(), 0.1f, 100.0f };
 		camera.LookAt(glm::vec3{ 0.0f, 0.0f, 0.0f });
 
@@ -26,6 +52,16 @@ int main(int argc, char** argv)
 
 			ImGui::Begin("Sandbox Controls");
 			ImGui::Text("FPS: %.1f", ImGui::GetIO().Framerate);
+			ImGui::Separator();
+
+			// --- Point Light UI ---
+			if (ImGui::TreeNode("Point Light")) {
+				ImGui::DragFloat3("Position", &engine.GlobalLightPos.x, 0.1f);
+				ImGui::ColorEdit3("Color", &engine.GlobalLightColor.x);
+				ImGui::DragFloat("Intensity", &engine.GlobalLightPos.w, 0.5f, 0.0f, 1000.0f);
+				ImGui::DragFloat("Ambient", &engine.GlobalLightColor.w, 0.01f, 0.0f, 1.0f);
+				ImGui::TreePop();
+			}
 			ImGui::Separator();
 
 			auto& objects = engine.GetGameObjects();

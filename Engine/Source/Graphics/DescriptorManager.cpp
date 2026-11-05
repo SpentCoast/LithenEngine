@@ -30,13 +30,22 @@ namespace Lithen {
 		}
 	}
 
-	void DescriptorManager::UpdateUBO(uint32_t currentFrame, size_t objectIndex, const glm::mat4& modelMatrix, const Camera& camera)
+	void DescriptorManager::UpdateUBO(
+		uint32_t currentFrame,
+		size_t objectIndex,
+		const glm::mat4& modelMatrix,
+		const Camera& camera,
+		const glm::vec4& lightPos,
+		const glm::vec4& lightColor)
 	{
 		UniformBufferObject ubo{};
 
 		ubo.Model = modelMatrix;
 		ubo.View = camera.GetViewMatrix();
 		ubo.Projection = camera.GetProjectionMatrix();
+		ubo.LightPos = lightPos;
+		ubo.LightColor = lightColor;
+		ubo.ViewPos = glm::vec4(camera.GetPosition(), 1.0f);
 
 		memcpy(m_ObjectResources[objectIndex].UniformBuffersMapped[currentFrame], &ubo, sizeof(ubo));
 	}
@@ -100,7 +109,8 @@ namespace Lithen {
 				0,
 				vk::DescriptorType::eUniformBuffer,
 				1,
-				vk::ShaderStageFlagBits::eVertex
+				vk::ShaderStageFlagBits::eVertex |
+				vk::ShaderStageFlagBits::eFragment
 			},
 			vk::DescriptorSetLayoutBinding{
 				1,

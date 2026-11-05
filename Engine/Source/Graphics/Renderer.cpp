@@ -5,37 +5,8 @@ namespace Lithen {
 	Renderer::Renderer(Window& window, const VKContext& vkContext)
 		: m_Window{ window }, m_Context{ vkContext }, m_Swapchain{ window, vkContext }
 	{
-		auto roomModel = std::make_shared<Model>(m_Context, "Models/viking_room.glb");
-		auto roomTexture = std::make_shared<Texture>(Texture::LoadFromFile(m_Context, "Textures/viking_room.ktx2"));
-
-		auto cubeModel = std::make_shared<Model>(m_Context, "Models/cube.glb");
-		auto cubeTexture = std::make_shared<Texture>(Texture::LoadFromFile(m_Context, "Textures/cube.ktx2"));
-
-		GameObject obj1{ roomModel, roomTexture };
-		obj1.GetTransform().Translation = { 0.0f, 0.0f, 0.0f };
-		obj1.GetTransform().Rotation = { 0.0f, 0.0f, 0.0f };
-		m_GameObjects.push_back(std::move(obj1));
-
-		GameObject obj2{ cubeModel, cubeTexture };
-		obj2.GetTransform().Translation = { 2.0f, 0.0f, 0.0f };
-		obj2.GetTransform().Rotation = { 0.0f, 0.0f, 0.0f };
-		obj2.GetTransform().Scale = { 0.5f, 0.5f, 0.5f };
-		m_GameObjects.push_back(std::move(obj2));
-
 		createDepthResources();
-
-		m_DescriptorManager = std::make_unique<DescriptorManager>(m_Context, MAX_FRAMES_IN_FLIGHT, m_GameObjects.size());
-
-		std::vector<std::shared_ptr<Texture>> textures;
-		for (const auto& obj : m_GameObjects)
-		{
-			textures.push_back(obj.GetTexture());
-		}
-		m_DescriptorManager->CreateObjectDescriptorSets(m_GameObjects, textures);
-
-		createGraphicsPipeline();
 		createCommandPool();
-		createCommandBuffers();
 		createSyncObjects();
 		initImGui();
 	}
@@ -49,7 +20,7 @@ namespace Lithen {
 		ImGui::DestroyContext();
 	}
 
-	void Renderer::DrawFrame(const Camera& camera)
+	void Renderer::DrawFrame(const Camera& camera, const glm::vec4& lightPos, const glm::vec4& lightColor)
 	{
 		auto fenceResult = m_Context.GetDevice().waitForFences(*m_InFlightFences[m_FrameIndex], vk::True, UINT64_MAX);
 		if (fenceResult != vk::Result::eSuccess)
@@ -77,10 +48,8 @@ namespace Lithen {
 
 		for (size_t i = 0; i < m_GameObjects.size(); ++i)
 		{
-			//m_GameObjects[i].GetTransform().Rotation.z += 0.5f * deltaTime;
-
 			glm::mat4 modelMatrix = m_GameObjects[i].GetTransform().Mat4();
-			m_DescriptorManager->UpdateUBO(m_FrameIndex, i, modelMatrix, camera);
+			m_DescriptorManager->UpdateUBO(m_FrameIndex, i, modelMatrix, camera, lightPos, lightColor);
 		}
 
 		m_Context.GetDevice().resetFences(*m_InFlightFences[m_FrameIndex]);
@@ -120,6 +89,23 @@ namespace Lithen {
 		}
 
 		m_FrameIndex = (m_FrameIndex + 1) % MAX_FRAMES_IN_FLIGHT;
+	}
+
+	void Renderer::BakeScene()
+	{
+		size_t objectCount = std::max(static_cast<size_t>(1), m_GameObjects.size());
+
+		m_DescriptorManager = std::make_unique<DescriptorManager>(m_Context, MAX_FRAMES_IN_FLIGHT, objectCount);
+
+		std::vector<std::shared_ptr<Texture>> textures;
+		for (const auto& object : m_GameObjects)
+		{
+			textures.push_back(object.GetTexture());
+		}
+
+		m_DescriptorManager->CreateObjectDescriptorSets(m_GameObjects, textures);
+		createGraphicsPipeline();
+		createCommandBuffers();
 	}
 
 	void Renderer::createGraphicsPipeline()

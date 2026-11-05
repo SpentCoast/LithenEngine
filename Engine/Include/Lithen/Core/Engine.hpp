@@ -23,6 +23,12 @@ namespace Lithen {
 		float GetWindowAspectRatio() const;
 
 		std::vector<GameObject>& GetGameObjects() { return m_Renderer.GetGameObjects(); }
+		const VKContext& GetContext() const { return m_VKContext; }
+		void BakeScene() { m_Renderer.BakeScene(); }
+
+	public:
+		glm::vec4 GlobalLightPos{ 0.0f, 4.0f, 3.0f, 15.0f };
+		glm::vec4 GlobalLightColor{ 1.0f, 1.0f, 1.0f, 0.1f };
 
 	private:
 		Window m_Window;

@@ -64,7 +64,6 @@ namespace Lithen {
 				const tinygltf::Accessor* texCoordAccessor = nullptr;
 				const tinygltf::BufferView* texCoordBufferView = nullptr;
 				const tinygltf::Buffer* texCoordBuffer = nullptr;
-
 				if (hasTexCoords)
 				{
 					texCoordAccessor = &model.accessors[primitive.attributes.at("TEXCOORD_0")];
@@ -72,8 +71,18 @@ namespace Lithen {
 					texCoordBuffer = &model.buffers[texCoordBufferView->buffer];
 				}
 
-				uint32_t baseVertex = static_cast<uint32_t>(vertices.size());
+				bool hasNormals = primitive.attributes.find("NORMAL") != primitive.attributes.end();
+				const tinygltf::Accessor* normalAccessor = nullptr;
+				const tinygltf::BufferView* normalBufferView = nullptr;
+				const tinygltf::Buffer* normalBuffer = nullptr;
+				if (hasNormals)
+				{
+					normalAccessor = &model.accessors[primitive.attributes.at("NORMAL")];
+					normalBufferView = &model.bufferViews[normalAccessor->bufferView];
+					normalBuffer = &model.buffers[normalBufferView->buffer];
+				}
 
+				uint32_t baseVertex = static_cast<uint32_t>(vertices.size());
 				for (size_t i = 0; i < positionAccessor.count; ++i)
 				{
 					Vertex vertex{};
@@ -89,6 +98,16 @@ namespace Lithen {
 					else
 					{
 						vertex.TextureCoordinate = { 0.0f, 0.0f };
+					}
+
+					if (hasNormals)
+					{
+						const float* normal = reinterpret_cast<const float*>(&normalBuffer->data[normalBufferView->byteOffset + normalAccessor->byteOffset + i * 12]);
+						vertex.Normal = { normal[0], normal[1], normal[2] };
+					}
+					else
+					{
+						vertex.Normal = { 0.0f, 0.0f, 1.0f };
 					}
 
 					vertex.Color = { 1.0f, 1.0f, 1.0f };

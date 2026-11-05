@@ -17,6 +17,9 @@ namespace Lithen {
 			glm::mat4 Model;
 			glm::mat4 View;
 			glm::mat4 Projection;
+			glm::vec4 LightPos;
+			glm::vec4 LightColor;
+			glm::vec4 ViewPos;
 		};
 
 	}
@@ -27,7 +30,13 @@ namespace Lithen {
 		DescriptorManager(const VKContext& context, uint32_t maxFramesInFlight, size_t maxObjects);
 		~DescriptorManager() = default;
 
-		void UpdateUBO(uint32_t currentFrame, size_t objectIndex, const glm::mat4& modelMatrix, const Camera& camera);
+		void UpdateUBO(
+			uint32_t currentFrame,
+			size_t objectIndex,
+			const glm::mat4& modelMatrix,
+			const Camera& camera,
+			const glm::vec4& lightPos,
+			const glm::vec4& lightColor);
 		
 		void CreateObjectDescriptorSets(const std::vector<GameObject>& gameObjects, const std::vector<std::shared_ptr<Texture>>& textures);
 

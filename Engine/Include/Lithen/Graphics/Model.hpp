@@ -10,6 +10,7 @@ namespace Lithen {
 	{
 		glm::vec3 Position;
 		glm::vec3 Color;
+		glm::vec3 Normal;
 		glm::vec2 TextureCoordinate;
 
 		static vk::VertexInputBindingDescription GetBindingDescription()
@@ -17,12 +18,13 @@ namespace Lithen {
 			return vk::VertexInputBindingDescription{ 0, sizeof(Vertex), vk::VertexInputRate::eVertex };
 		}
 
-		static std::array<vk::VertexInputAttributeDescription, 3> GetAttributeDescriptions()
+		static std::array<vk::VertexInputAttributeDescription, 4> GetAttributeDescriptions()
 		{
 			return {
 				vk::VertexInputAttributeDescription{ 0, 0, vk::Format::eR32G32B32Sfloat, offsetof(Vertex, Position) },
 				vk::VertexInputAttributeDescription{ 1, 0, vk::Format::eR32G32B32Sfloat, offsetof(Vertex, Color) },
-				vk::VertexInputAttributeDescription{ 2, 0, vk::Format::eR32G32Sfloat, offsetof(Vertex, TextureCoordinate) }
+				vk::VertexInputAttributeDescription{ 2, 0, vk::Format::eR32G32B32Sfloat, offsetof(Vertex, Normal) },
+				vk::VertexInputAttributeDescription{ 3, 0, vk::Format::eR32G32Sfloat, offsetof(Vertex, TextureCoordinate) }
 			};
 		}
 
@@ -40,7 +42,11 @@ namespace std {
 	{
 		size_t operator()(const Lithen::Vertex& vertex) const noexcept
 		{
-			return ((hash<glm::vec3>()(vertex.Position) ^ (hash<glm::vec3>()(vertex.Color) << 1)) >> 1) ^ (hash<glm::vec2>()(vertex.TextureCoordinate) << 1);
+			return 
+				((hash<glm::vec3>()(vertex.Position) ^ 
+				(hash<glm::vec3>()(vertex.Color) << 1)) >> 1) ^ 
+				(hash<glm::vec3>()(vertex.Normal) << 1) ^
+				(hash<glm::vec2>()(vertex.TextureCoordinate) << 1);
 		}
 	};
 

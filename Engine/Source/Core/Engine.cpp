@@ -28,7 +28,7 @@ namespace Lithen {
 	void Engine::Render(const Camera& camera)
 	{
 		ImGui::Render();
-		m_Renderer.DrawFrame(camera);
+		m_Renderer.DrawFrame(camera, GlobalLightPos, GlobalLightColor);
 	}
 
 	void Engine::WaitIdle()

@@ -1,6 +1,3 @@
-# CMakeList.txt : CMake project for Sandbox, include source and define
-# project specific logic here.
-#
 add_executable(Sandbox 
     "Source/Main.cpp"
 )
