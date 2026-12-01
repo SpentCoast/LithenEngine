@@ -24,6 +24,9 @@ namespace Lithen {
 
 		std::vector<GameObject>& GetGameObjects() { return m_Renderer.GetGameObjects(); }
 		const VKContext& GetContext() const { return m_VKContext; }
+		ImTextureID GetSceneTextureID() const { return m_Renderer.GetSceneTextureID(); }
+		void ResizeSceneViewport(uint32_t width, uint32_t height) { m_Renderer.ResizeSceneViewport(width, height); }
+
 		void BakeScene() { m_Renderer.BakeScene(); }
 
 	public:

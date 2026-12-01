@@ -1,11 +1,16 @@
 #include "Graphics/Renderer.hpp"
 
+#include <cmath>
+
 namespace Lithen {
 
 	Renderer::Renderer(Window& window, const VKContext& vkContext)
 		: m_Window{ window }, m_Context{ vkContext }, m_Swapchain{ window, vkContext }
 	{
-		createDepthResources();
+		m_SceneTextureIDs.fill(VK_NULL_HANDLE);
+		m_SceneExtent = m_Swapchain.GetExtent();
+
+		createSceneResources();
 		createCommandPool();
 		createSyncObjects();
 		initImGui();
@@ -15,6 +20,7 @@ namespace Lithen {
 	{
 		m_Context.GetDevice().waitIdle();
 
+		unregisterSceneTextures();
 		ImGui_ImplVulkan_Shutdown();
 		ImGui_ImplGlfw_Shutdown();
 		ImGui::DestroyContext();
@@ -40,11 +46,6 @@ namespace Lithen {
 			assert(result == vk::Result::eTimeout || result == vk::Result::eNotReady);
 			throw std::runtime_error("Failed to aquire swap chain image!");
 		}
-
-		static auto lastTime = std::chrono::high_resolution_clock::now();
-		auto currentTime = std::chrono::high_resolution_clock::now();
-		float deltaTime = std::chrono::duration<float>(currentTime - lastTime).count();
-		lastTime = currentTime;
 
 		for (size_t i = 0; i < m_GameObjects.size(); ++i)
 		{
@@ -108,6 +109,25 @@ namespace Lithen {
 		createCommandBuffers();
 	}
 
+	void Renderer::ResizeSceneViewport(uint32_t width, uint32_t height)
+	{
+		if (width == 0 || height == 0)
+		{
+			return;
+		}
+		if (width == m_SceneExtent.width && height == m_SceneExtent.height)
+		{
+			return;
+		}
+
+		m_Context.GetDevice().waitIdle();
+
+		unregisterSceneTextures();
+		m_SceneExtent = vk::Extent2D{ width, height };
+		createSceneResources();
+		registerSceneTextures();
+	}
+
 	void Renderer::createGraphicsPipeline()
 	{
 		auto bindingDescription = Vertex::GetBindingDescription();
@@ -136,29 +156,48 @@ namespace Lithen {
 		m_CommandPool = vk::raii::CommandPool{ m_Context.GetDevice(), poolInfo };
 	}
 
-	void Renderer::createDepthResources()
+	void Renderer::createSceneResources()
 	{
 		vk::Format depthFormat = Texture::FindDepthFormat(m_Context);
 		vk::SampleCountFlagBits msaa = m_Context.GetMsaaSamples();
 
-		m_ColorTexture = Texture::CreateAttachment(
-			m_Context,
-			m_Swapchain.GetExtent().width,
-			m_Swapchain.GetExtent().height,
-			msaa,
-			m_Swapchain.GetFormat(),
-			vk::ImageUsageFlagBits::eTransientAttachment |
-			vk::ImageUsageFlagBits::eColorAttachment,
-			vk::ImageAspectFlagBits::eColor);
+		for (int i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i)
+		{
+			if (msaa != vk::SampleCountFlagBits::e1)
+			{
+				m_ColorTextures[i] = Texture::CreateAttachment(
+					m_Context,
+					m_SceneExtent.width,
+					m_SceneExtent.height,
+					msaa,
+					m_Swapchain.GetFormat(),
+					vk::ImageUsageFlagBits::eTransientAttachment |
+					vk::ImageUsageFlagBits::eColorAttachment,
+					vk::ImageAspectFlagBits::eColor
+				);
+			}
 
-		m_DepthTexture = Texture::CreateAttachment(
-			m_Context,
-			m_Swapchain.GetExtent().width,
-			m_Swapchain.GetExtent().height,
-			msaa,
-			depthFormat,
-			vk::ImageUsageFlagBits::eDepthStencilAttachment,
-			vk::ImageAspectFlagBits::eDepth);
+			m_DepthTextures[i] = Texture::CreateAttachment(
+				m_Context,
+				m_SceneExtent.width,
+				m_SceneExtent.height,
+				msaa,
+				depthFormat,
+				vk::ImageUsageFlagBits::eDepthStencilAttachment,
+				vk::ImageAspectFlagBits::eDepth
+			);
+
+			m_SceneTextures[i] = Texture::CreateAttachment(
+				m_Context,
+				m_SceneExtent.width,
+				m_SceneExtent.height,
+				vk::SampleCountFlagBits::e1,
+				m_Swapchain.GetFormat(),
+				vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled,
+				vk::ImageAspectFlagBits::eColor,
+				true
+			);
+		}
 	}
 
 	void Renderer::createCommandBuffers()
@@ -190,15 +229,18 @@ namespace Lithen {
 	void Renderer::initImGui()
 	{
 		createImGuiPool();
-
 		IMGUI_CHECKVERSION();
 		ImGui::CreateContext();
-		ImGuiIO& io = ImGui::GetIO(); (void)io;
-		ImGui::StyleColorsDark();
 
+		ImGuiIO& io = ImGui::GetIO();
+		io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+		io.ConfigWindowsMoveFromTitleBarOnly = true;
+
+		applyImGuiStyle();
 		ImGui_ImplGlfw_InitForVulkan(m_Window.GetWindowHandle(), true);
 
 		ImGui_ImplVulkan_InitInfo initInfo{};
+		initInfo.ApiVersion = VK_API_VERSION_1_4;
 		initInfo.Instance = *m_Context.GetInstance();
 		initInfo.PhysicalDevice = *m_Context.GetPhysicalDevice();
 		initInfo.Device = *m_Context.GetDevice();
@@ -207,58 +249,160 @@ namespace Lithen {
 		initInfo.PipelineCache = VK_NULL_HANDLE;
 		initInfo.DescriptorPool = *m_ImGuiDescriptorPool;
 		initInfo.MinImageCount = MAX_FRAMES_IN_FLIGHT;
-		initInfo.ImageCount = MAX_FRAMES_IN_FLIGHT;
+		initInfo.ImageCount = std::max<uint32_t>(MAX_FRAMES_IN_FLIGHT, static_cast<uint32_t>(m_Swapchain.GetImages().size()));
 
 		initInfo.UseDynamicRendering = true;
 
 		initInfo.PipelineInfoMain.Subpass = 0;
-		initInfo.PipelineInfoMain.MSAASamples = static_cast<VkSampleCountFlagBits>(m_Context.GetMsaaSamples());
+		initInfo.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
 
-		static VkFormat colorFormat;
-		colorFormat = static_cast<VkFormat>(m_Swapchain.GetFormat());
+		VkFormat colorFormat = static_cast<VkFormat>(m_Swapchain.GetFormat());
 
 		initInfo.PipelineInfoMain.PipelineRenderingCreateInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO_KHR;
 		initInfo.PipelineInfoMain.PipelineRenderingCreateInfo.pNext = nullptr;
 		initInfo.PipelineInfoMain.PipelineRenderingCreateInfo.colorAttachmentCount = 1;
 		initInfo.PipelineInfoMain.PipelineRenderingCreateInfo.pColorAttachmentFormats = &colorFormat;
-		initInfo.PipelineInfoMain.PipelineRenderingCreateInfo.depthAttachmentFormat = static_cast<VkFormat>(Texture::FindDepthFormat(m_Context));
+		initInfo.PipelineInfoMain.PipelineRenderingCreateInfo.depthAttachmentFormat = VK_FORMAT_UNDEFINED;
+		initInfo.PipelineInfoMain.PipelineRenderingCreateInfo.stencilAttachmentFormat = VK_FORMAT_UNDEFINED;
 
 		ImGui_ImplVulkan_Init(&initInfo);
+
+		registerSceneTextures();
+	}
+
+	void Renderer::applyImGuiStyle()
+	{
+		ImGui::StyleColorsDark();
+		ImGuiStyle& style = ImGui::GetStyle();
+
+		style.WindowPadding = ImVec2(8.0f, 8.0f);
+		style.FramePadding = ImVec2(6.0f, 4.0f);
+		style.ItemSpacing = ImVec2(6.0f, 4.0f);
+		style.IndentSpacing = 16.0f;
+		style.ScrollbarSize = 12.0f;
+		style.GrabMinSize = 8.0f;
+
+		style.WindowBorderSize = 1.0f;
+		style.ChildBorderSize = 1.0f;
+		style.PopupBorderSize = 1.0f;
+		style.FrameBorderSize = 0.0f;
+		style.TabBorderSize = 0.0f;
+		style.DockingSeparatorSize = 2.0f;
+
+		style.WindowRounding = 0.0f;
+		style.ChildRounding = 2.0f;
+		style.FrameRounding = 3.0f;
+		style.PopupRounding = 3.0f;
+		style.ScrollbarRounding = 4.0f;
+		style.GrabRounding = 3.0f;
+		style.TabRounding = 3.0f;
+
+		ImVec4* colors = style.Colors;
+		colors[ImGuiCol_Text]                   = ImVec4(0.86f, 0.86f, 0.86f, 1.00f);
+		colors[ImGuiCol_TextDisabled]           = ImVec4(0.50f, 0.50f, 0.50f, 1.00f);
+		colors[ImGuiCol_WindowBg]               = ImVec4(0.16f, 0.16f, 0.16f, 1.00f);
+		colors[ImGuiCol_ChildBg]                = ImVec4(0.16f, 0.16f, 0.16f, 1.00f);
+		colors[ImGuiCol_PopupBg]                = ImVec4(0.14f, 0.14f, 0.14f, 0.98f);
+		colors[ImGuiCol_Border]                 = ImVec4(0.09f, 0.09f, 0.09f, 1.00f);
+		colors[ImGuiCol_BorderShadow]           = ImVec4(0.00f, 0.00f, 0.00f, 0.00f);
+		colors[ImGuiCol_FrameBg]                = ImVec4(0.11f, 0.11f, 0.11f, 1.00f);
+		colors[ImGuiCol_FrameBgHovered]         = ImVec4(0.20f, 0.20f, 0.20f, 1.00f);
+		colors[ImGuiCol_FrameBgActive]          = ImVec4(0.24f, 0.24f, 0.24f, 1.00f);
+		colors[ImGuiCol_TitleBg]                = ImVec4(0.12f, 0.12f, 0.12f, 1.00f);
+		colors[ImGuiCol_TitleBgActive]          = ImVec4(0.14f, 0.14f, 0.14f, 1.00f);
+		colors[ImGuiCol_TitleBgCollapsed]       = ImVec4(0.10f, 0.10f, 0.10f, 1.00f);
+		colors[ImGuiCol_MenuBarBg]              = ImVec4(0.12f, 0.12f, 0.12f, 1.00f);
+		colors[ImGuiCol_ScrollbarBg]            = ImVec4(0.12f, 0.12f, 0.12f, 1.00f);
+		colors[ImGuiCol_ScrollbarGrab]          = ImVec4(0.28f, 0.28f, 0.28f, 1.00f);
+		colors[ImGuiCol_ScrollbarGrabHovered]   = ImVec4(0.36f, 0.36f, 0.36f, 1.00f);
+		colors[ImGuiCol_ScrollbarGrabActive]    = ImVec4(0.45f, 0.45f, 0.45f, 1.00f);
+		colors[ImGuiCol_CheckMark]              = ImVec4(0.24f, 0.52f, 0.78f, 1.00f);
+		colors[ImGuiCol_SliderGrab]             = ImVec4(0.24f, 0.52f, 0.78f, 1.00f);
+		colors[ImGuiCol_SliderGrabActive]       = ImVec4(0.30f, 0.60f, 0.88f, 1.00f);
+		colors[ImGuiCol_Button]                 = ImVec4(0.26f, 0.26f, 0.26f, 1.00f);
+		colors[ImGuiCol_ButtonHovered]          = ImVec4(0.32f, 0.32f, 0.32f, 1.00f);
+		colors[ImGuiCol_ButtonActive]           = ImVec4(0.17f, 0.36f, 0.53f, 1.00f);
+		colors[ImGuiCol_Header]                 = ImVec4(0.22f, 0.22f, 0.22f, 1.00f);
+		colors[ImGuiCol_HeaderHovered]          = ImVec4(0.28f, 0.28f, 0.28f, 1.00f);
+		colors[ImGuiCol_HeaderActive]           = ImVec4(0.17f, 0.36f, 0.53f, 1.00f);
+		colors[ImGuiCol_Separator]              = ImVec4(0.10f, 0.10f, 0.10f, 1.00f);
+		colors[ImGuiCol_SeparatorHovered]       = ImVec4(0.24f, 0.52f, 0.78f, 0.78f);
+		colors[ImGuiCol_SeparatorActive]        = ImVec4(0.24f, 0.52f, 0.78f, 1.00f);
+		colors[ImGuiCol_ResizeGrip]             = ImVec4(0.24f, 0.52f, 0.78f, 0.25f);
+		colors[ImGuiCol_ResizeGripHovered]      = ImVec4(0.24f, 0.52f, 0.78f, 0.67f);
+		colors[ImGuiCol_ResizeGripActive]       = ImVec4(0.24f, 0.52f, 0.78f, 0.95f);
+		colors[ImGuiCol_Tab]                    = ImVec4(0.12f, 0.12f, 0.12f, 1.00f);
+		colors[ImGuiCol_TabHovered]             = ImVec4(0.24f, 0.24f, 0.24f, 1.00f);
+		colors[ImGuiCol_TabSelected]            = ImVec4(0.20f, 0.20f, 0.20f, 1.00f);
+		colors[ImGuiCol_TabSelectedOverline]    = ImVec4(0.24f, 0.52f, 0.78f, 1.00f);
+		colors[ImGuiCol_TabDimmed]              = ImVec4(0.11f, 0.11f, 0.11f, 1.00f);
+		colors[ImGuiCol_TabDimmedSelected]      = ImVec4(0.17f, 0.17f, 0.17f, 1.00f);
+		colors[ImGuiCol_DockingPreview]         = ImVec4(0.24f, 0.52f, 0.78f, 0.55f);
+		colors[ImGuiCol_DockingEmptyBg]         = ImVec4(0.10f, 0.10f, 0.10f, 1.00f);
+
+		vk::Format fmt = m_Swapchain.GetFormat();
+		bool isSrgb = (fmt == vk::Format::eB8G8R8A8Srgb || fmt == vk::Format::eR8G8B8A8Srgb || fmt == vk::Format::eA8B8G8R8SrgbPack32);
+		if (isSrgb)
+		{
+			auto srgbToLinear = [](float c) -> float {
+				return (c <= 0.04045f) ? (c / 12.92f) : std::pow((c + 0.055f) / 1.055f, 2.4f);
+			};
+			for (int i = 0; i < ImGuiCol_COUNT; ++i)
+			{
+				colors[i].x = srgbToLinear(colors[i].x);
+				colors[i].y = srgbToLinear(colors[i].y);
+				colors[i].z = srgbToLinear(colors[i].z);
+			}
+		}
+	}
+
+	void Renderer::registerSceneTextures()
+	{
+		for (int i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i)
+		{
+			m_SceneTextureIDs[i] = ImGui_ImplVulkan_AddTexture(
+				static_cast<VkImageView>(*m_SceneTextures[i].GetImageView()),
+				VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+			);
+		}
+	}
+
+	void Renderer::unregisterSceneTextures()
+	{
+		for (int i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i)
+		{
+			if (m_SceneTextureIDs[i] != VK_NULL_HANDLE)
+			{
+				ImGui_ImplVulkan_RemoveTexture(m_SceneTextureIDs[i]);
+				m_SceneTextureIDs[i] = VK_NULL_HANDLE;
+			}
+		}
 	}
 
 	void Renderer::recreateSwapchain()
 	{
+		vk::Format oldFormat = m_Swapchain.GetFormat();
 		m_Swapchain.Recreate();
-		createDepthResources();
-	}
 
-	std::pair<vk::raii::Image, vk::raii::DeviceMemory> Renderer::createImage(
-		uint32_t width, uint32_t height,
-		vk::Format format, vk::ImageTiling tiling, vk::ImageUsageFlags usage, vk::MemoryPropertyFlags properties)
-	{
-		vk::ImageCreateInfo imageInfo{
-			{},
-			vk::ImageType::e2D,
-			format,
-			vk::Extent3D{ width, height, 1 },
-			1,
-			1,
-			vk::SampleCountFlagBits::e1,
-			tiling,
-			usage,
-			vk::SharingMode::eExclusive
-		};
-		vk::raii::Image image = vk::raii::Image{ m_Context.GetDevice(), imageInfo };
+		if (m_RenderFinishedSemaphores.size() != m_Swapchain.GetImages().size())
+		{
+			m_RenderFinishedSemaphores.clear();
+			for (size_t i = 0; i < m_Swapchain.GetImages().size(); ++i)
+			{
+				m_RenderFinishedSemaphores.emplace_back(m_Context.GetDevice(), vk::SemaphoreCreateInfo{});
+			}
+		}
 
-		vk::MemoryRequirements memoryRequirements = image.getMemoryRequirements();
-		vk::MemoryAllocateInfo allocateInfo{
-			memoryRequirements.size,
-			m_Context.FindMemoryType(memoryRequirements.memoryTypeBits, properties)
-		};
-		vk::raii::DeviceMemory imageMemory = vk::raii::DeviceMemory{ m_Context.GetDevice(), allocateInfo };
-		image.bindMemory(imageMemory, 0);
-
-		return { std::move(image), std::move(imageMemory) };
+		if (m_Swapchain.GetFormat() != oldFormat)
+		{
+			unregisterSceneTextures();
+			createSceneResources();
+			registerSceneTextures();
+			if (m_DescriptorManager)
+			{
+				createGraphicsPipeline();
+			}
+		}
 	}
 
 	void Renderer::createImGuiPool()
@@ -290,53 +434,78 @@ namespace Lithen {
 		auto& commandBuffer = m_CommandBuffers[m_FrameIndex];
 		commandBuffer.begin({});
 
+		bool useMsaa = m_Context.GetMsaaSamples() != vk::SampleCountFlagBits::e1;
+
 		transitionImageLayout(
-			m_Swapchain.GetImages()[imageIndex],
+			*m_SceneTextures[m_FrameIndex].GetImage(),
 			vk::ImageLayout::eUndefined,
 			vk::ImageLayout::eColorAttachmentOptimal,
-			{},
+			vk::AccessFlagBits2::eNone,
 			vk::AccessFlagBits2::eColorAttachmentWrite,
-			vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+			vk::PipelineStageFlagBits2::eTopOfPipe,
 			vk::PipelineStageFlagBits2::eColorAttachmentOutput,
 			vk::ImageAspectFlagBits::eColor
 		);
 
-		transitionImageLayout(
-			*m_ColorTexture.GetImage(),
-			vk::ImageLayout::eUndefined,
-			vk::ImageLayout::eColorAttachmentOptimal,
-			vk::AccessFlagBits2::eColorAttachmentWrite,
-			vk::AccessFlagBits2::eColorAttachmentWrite,
-			vk::PipelineStageFlagBits2::eColorAttachmentOutput,
-			vk::PipelineStageFlagBits2::eColorAttachmentOutput,
-			vk::ImageAspectFlagBits::eColor
-		);
+		if (useMsaa)
+		{
+			transitionImageLayout(
+				*m_ColorTextures[m_FrameIndex].GetImage(),
+				vk::ImageLayout::eUndefined,
+				vk::ImageLayout::eColorAttachmentOptimal,
+				vk::AccessFlagBits2::eNone,
+				vk::AccessFlagBits2::eColorAttachmentWrite,
+				vk::PipelineStageFlagBits2::eTopOfPipe,
+				vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+				vk::ImageAspectFlagBits::eColor
+			);
+		}
 
 		transitionImageLayout(
-			*m_DepthTexture.GetImage(),
+			*m_DepthTextures[m_FrameIndex].GetImage(),
 			vk::ImageLayout::eUndefined,
 			vk::ImageLayout::eDepthAttachmentOptimal,
-			vk::AccessFlagBits2::eDepthStencilAttachmentWrite,
-			vk::AccessFlagBits2::eDepthStencilAttachmentWrite,
-			vk::PipelineStageFlagBits2::eEarlyFragmentTests | vk::PipelineStageFlagBits2::eLateFragmentTests,
+			vk::AccessFlagBits2::eNone,
+			vk::AccessFlagBits2::eDepthStencilAttachmentRead | vk::AccessFlagBits2::eDepthStencilAttachmentWrite,
+			vk::PipelineStageFlagBits2::eTopOfPipe,
 			vk::PipelineStageFlagBits2::eEarlyFragmentTests | vk::PipelineStageFlagBits2::eLateFragmentTests,
 			vk::ImageAspectFlagBits::eDepth
 		);
 
-		vk::ClearValue clearColor = vk::ClearColorValue{ 0.0f, 0.0f, 0.0f, 1.0f };
+		vk::ClearValue sceneClearColor = vk::ClearColorValue{ 0.015f, 0.017f, 0.021f, 1.0f };
+		vk::ClearValue uiClearColor = vk::ClearColorValue{ 0.0f, 0.0f, 0.0f, 1.0f };
 		vk::ClearValue clearDepth = vk::ClearDepthStencilValue{ 1.0f, 0 };
-		vk::RenderingAttachmentInfo colorAttachment{
-			*m_ColorTexture.GetImageView(),
-			vk::ImageLayout::eColorAttachmentOptimal,
-			vk::ResolveModeFlagBits::eAverage,
-			*m_Swapchain.GetImageViews()[imageIndex],
-			vk::ImageLayout::eColorAttachmentOptimal,
-			vk::AttachmentLoadOp::eClear,
-			vk::AttachmentStoreOp::eStore,
-			clearColor
-		};
+
+		vk::RenderingAttachmentInfo sceneColorAttachment{};
+		if (useMsaa)
+		{
+			sceneColorAttachment = vk::RenderingAttachmentInfo{
+				*m_ColorTextures[m_FrameIndex].GetImageView(),
+				vk::ImageLayout::eColorAttachmentOptimal,
+				vk::ResolveModeFlagBits::eAverage,
+				*m_SceneTextures[m_FrameIndex].GetImageView(),
+				vk::ImageLayout::eColorAttachmentOptimal,
+				vk::AttachmentLoadOp::eClear,
+				vk::AttachmentStoreOp::eDontCare,
+				sceneClearColor
+			};
+		}
+		else
+		{
+			sceneColorAttachment = vk::RenderingAttachmentInfo{
+				*m_SceneTextures[m_FrameIndex].GetImageView(),
+				vk::ImageLayout::eColorAttachmentOptimal,
+				vk::ResolveModeFlagBits::eNone,
+				nullptr,
+				vk::ImageLayout::eUndefined,
+				vk::AttachmentLoadOp::eClear,
+				vk::AttachmentStoreOp::eStore,
+				sceneClearColor
+			};
+		}
+
 		vk::RenderingAttachmentInfo depthAttachment{
-			*m_DepthTexture.GetImageView(),
+			*m_DepthTextures[m_FrameIndex].GetImageView(),
 			vk::ImageLayout::eDepthAttachmentOptimal,
 			{}, {}, {},
 			vk::AttachmentLoadOp::eClear,
@@ -344,29 +513,29 @@ namespace Lithen {
 			clearDepth
 		};
 
-		vk::RenderingInfo renderingInfo{
+		vk::RenderingInfo sceneRenderingInfo{
 			{},
-			vk::Rect2D{ vk::Offset2D{ 0, 0 }, m_Swapchain.GetExtent() },
+			vk::Rect2D{ vk::Offset2D{ 0, 0 }, m_SceneExtent },
 			1,
 			{},
 			1,
-			&colorAttachment,
+			&sceneColorAttachment,
 			&depthAttachment
 		};
 
-		commandBuffer.beginRendering(renderingInfo);
+		commandBuffer.beginRendering(sceneRenderingInfo);
 		commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, *m_GraphicsPipeline->GetHandle());
 		commandBuffer.setViewport(
 			0,
 			vk::Viewport{
 				0.0f,
 				0.0f,
-				static_cast<float>(m_Swapchain.GetExtent().width),
-				static_cast<float>(m_Swapchain.GetExtent().height),
+				static_cast<float>(m_SceneExtent.width),
+				static_cast<float>(m_SceneExtent.height),
 				0.0f,
 				1.0f
 			});
-		commandBuffer.setScissor(0, vk::Rect2D{ vk::Offset2D{0, 0}, m_Swapchain.GetExtent() });
+		commandBuffer.setScissor(0, vk::Rect2D{ vk::Offset2D{0, 0}, m_SceneExtent });
 
 		for (size_t i = 0; i < m_GameObjects.size(); ++i)
 		{
@@ -384,9 +553,53 @@ namespace Lithen {
 
 			obj.GetModel()->Draw(commandBuffer);
 		}
+		commandBuffer.endRendering();
 
+		transitionImageLayout(
+			*m_SceneTextures[m_FrameIndex].GetImage(),
+			vk::ImageLayout::eColorAttachmentOptimal,
+			vk::ImageLayout::eShaderReadOnlyOptimal,
+			vk::AccessFlagBits2::eColorAttachmentWrite,
+			vk::AccessFlagBits2::eShaderRead,
+			vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+			vk::PipelineStageFlagBits2::eFragmentShader,
+			vk::ImageAspectFlagBits::eColor
+		);
+
+		transitionImageLayout(
+			m_Swapchain.GetImages()[imageIndex],
+			vk::ImageLayout::eUndefined,
+			vk::ImageLayout::eColorAttachmentOptimal,
+			vk::AccessFlagBits2::eNone,
+			vk::AccessFlagBits2::eColorAttachmentWrite,
+			vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+			vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+			vk::ImageAspectFlagBits::eColor
+		);
+
+		vk::RenderingAttachmentInfo uiColorAttachment{
+			*m_Swapchain.GetImageViews()[imageIndex],
+			vk::ImageLayout::eColorAttachmentOptimal,
+			vk::ResolveModeFlagBits::eNone,
+			nullptr,
+			vk::ImageLayout::eUndefined,
+			vk::AttachmentLoadOp::eClear,
+			vk::AttachmentStoreOp::eStore,
+			uiClearColor
+		};
+
+		vk::RenderingInfo uiRenderingInfo{
+			{},
+			vk::Rect2D{ vk::Offset2D{ 0, 0 }, m_Swapchain.GetExtent() },
+			1,
+			{},
+			1,
+			&uiColorAttachment,
+			nullptr
+		};
+
+		commandBuffer.beginRendering(uiRenderingInfo);
 		ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), *commandBuffer);
-
 		commandBuffer.endRendering();
 
 		transitionImageLayout(
@@ -394,7 +607,7 @@ namespace Lithen {
 			vk::ImageLayout::eColorAttachmentOptimal,
 			vk::ImageLayout::ePresentSrcKHR,
 			vk::AccessFlagBits2::eColorAttachmentWrite,
-			{},
+			vk::AccessFlagBits2::eNone,
 			vk::PipelineStageFlagBits2::eColorAttachmentOutput,
 			vk::PipelineStageFlagBits2::eBottomOfPipe,
 			vk::ImageAspectFlagBits::eColor

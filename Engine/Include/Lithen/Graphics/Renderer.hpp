@@ -30,20 +30,21 @@ namespace Lithen {
 		void BakeScene();
 
 		std::vector<GameObject>& GetGameObjects() { return m_GameObjects; }
+		ImTextureID GetSceneTextureID() const { return reinterpret_cast<ImTextureID>(m_SceneTextureIDs[m_FrameIndex]); }
+		void ResizeSceneViewport(uint32_t width, uint32_t height);
 
 	private:
 		void createGraphicsPipeline();
 		void createCommandPool();
-		void createDepthResources();
+		void createSceneResources();
 		void createCommandBuffers();
 		void createSyncObjects();
 		void initImGui();
+		void applyImGuiStyle();
+		void registerSceneTextures();
+		void unregisterSceneTextures();
 
 		void recreateSwapchain();
-
-		std::pair<vk::raii::Image, vk::raii::DeviceMemory> createImage(
-			uint32_t width, uint32_t height,
-			vk::Format format, vk::ImageTiling tiling, vk::ImageUsageFlags usage, vk::MemoryPropertyFlags properties);
 
 		void createImGuiPool();
 
@@ -73,8 +74,11 @@ namespace Lithen {
 		vk::raii::CommandPool m_CommandPool = nullptr;
 		std::vector<vk::raii::CommandBuffer> m_CommandBuffers;
 
-		Texture m_ColorTexture;
-		Texture m_DepthTexture;
+		vk::Extent2D m_SceneExtent{ 0, 0 };
+		std::array<Texture, MAX_FRAMES_IN_FLIGHT> m_ColorTextures;
+		std::array<Texture, MAX_FRAMES_IN_FLIGHT> m_DepthTextures;
+		std::array<Texture, MAX_FRAMES_IN_FLIGHT> m_SceneTextures;
+		std::array<VkDescriptorSet, MAX_FRAMES_IN_FLIGHT> m_SceneTextureIDs;
 
 		std::vector<vk::raii::Semaphore> m_PresentCompleteSemaphores;
 		std::vector<vk::raii::Semaphore> m_RenderFinishedSemaphores;

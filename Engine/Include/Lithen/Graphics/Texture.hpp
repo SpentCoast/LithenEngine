@@ -25,11 +25,13 @@ namespace Lithen {
 			vk::SampleCountFlagBits numSamples,
 			vk::Format format,
 			vk::ImageUsageFlags usage,
-			vk::ImageAspectFlags aspectFlags);
+			vk::ImageAspectFlags aspectFlags,
+			bool createSampler = false);
 
 		const vk::raii::ImageView& GetImageView() const { return m_ImageView; }
 		const vk::raii::Sampler& GetSampler() const { return m_Sampler; }
 		const vk::raii::Image& GetImage() const { return m_Image; }
+		vk::Extent2D GetExtent() const { return m_Extent; }
 
 		static vk::Format FindDepthFormat(const VKContext& context);
 
@@ -45,7 +47,8 @@ namespace Lithen {
 			vk::ImageUsageFlags usage,
 			vk::MemoryPropertyFlags properties,
 			vk::ImageAspectFlags aspectFlags,
-			bool createSampler);
+			bool createSampler,
+			vk::SamplerAddressMode addressMode = vk::SamplerAddressMode::eRepeat);
 
 		static void transitionImageLayout(const VKContext& context, vk::Image image, vk::ImageLayout oldLayout, vk::ImageLayout newLayout, uint32_t mipLevels);
 		static void copyBufferToImage(const VKContext& context, vk::Buffer buffer, vk::Image image, uint32_t width, uint32_t height);
@@ -53,8 +56,9 @@ namespace Lithen {
 		static void generateMipmaps(const VKContext& context, vk::Image image, vk::Format imageFormat, int32_t textureWidth, int32_t textureHeight, uint32_t mipLevels);
 
 	private:
-		vk::raii::Image m_Image = nullptr;
+		vk::Extent2D m_Extent{ 0, 0 };
 		vk::raii::DeviceMemory m_Memory = nullptr;
+		vk::raii::Image m_Image = nullptr;
 		vk::raii::ImageView m_ImageView = nullptr;
 		vk::raii::Sampler m_Sampler = nullptr;
 	};

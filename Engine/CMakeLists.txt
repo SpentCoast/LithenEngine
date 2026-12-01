@@ -3,7 +3,6 @@
 set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
 set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-
 FetchContent_Declare(
 	glfw
 	GIT_REPOSITORY https://github.com/glfw/glfw.git
@@ -11,6 +10,9 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(glfw)
 
+set(TINYGLTF_BUILD_LOADER_EXAMPLE OFF CACHE BOOL "" FORCE)
+set(TINYGLTF_BUILD_GLVIEW OFF CACHE BOOL "" FORCE)
+set(TINYGLTF_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(
 	tinygltf
 	GIT_REPOSITORY https://github.com/syoyo/tinygltf.git
@@ -18,19 +20,19 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(tinygltf)
 
+set(KTX_FEATURE_TESTS OFF CACHE BOOL "" FORCE)
+set(KTX_FEATURE_TOOLS OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(
 	ktx
 	GIT_REPOSITORY https://github.com/KhronosGroup/KTX-Software.git
 	GIT_TAG v4.4.2
 )
-set(KTX_FEATURE_TESTS OFF CACHE BOOL "" FORCE)
-set(KTX_FEATURE_TOOLS OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(ktx)
 
 FetchContent_Declare(
 	imgui
 	GIT_REPOSITORY https://github.com/ocornut/imgui.git
-	GIT_TAG v1.92.9b
+	GIT_TAG v1.93.0-docking
 )
 FetchContent_MakeAvailable(imgui)
 set(IMGUI_DIR ${imgui_SOURCE_DIR})

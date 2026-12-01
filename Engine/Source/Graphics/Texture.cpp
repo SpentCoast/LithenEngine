@@ -15,7 +15,9 @@ namespace Lithen {
 		vk::ImageUsageFlags usage,
 		vk::MemoryPropertyFlags properties,
 		vk::ImageAspectFlags aspectFlags,
-		bool createSampler)
+		bool createSampler,
+		vk::SamplerAddressMode addressMode)
+		: m_Extent{ width, height }
 	{
 		vk::ImageCreateInfo imageInfo{
 			{},
@@ -51,18 +53,19 @@ namespace Lithen {
 
 		if (createSampler)
 		{
-			auto properties = context.GetPhysicalDevice().getProperties();
+			auto deviceProperties = context.GetPhysicalDevice().getProperties();
+			bool useAnisotropy = mipLevels > 1;
 			vk::SamplerCreateInfo samplerInfo{
 				{},
 				vk::Filter::eLinear,
 				vk::Filter::eLinear,
 				vk::SamplerMipmapMode::eLinear,
-				vk::SamplerAddressMode::eRepeat,
-				vk::SamplerAddressMode::eRepeat,
-				vk::SamplerAddressMode::eRepeat,
+				addressMode,
+				addressMode,
+				addressMode,
 				0.0f,
-				vk::True,
-				properties.limits.maxSamplerAnisotropy,
+				useAnisotropy ? vk::True : vk::False,
+				useAnisotropy ? deviceProperties.limits.maxSamplerAnisotropy : 1.0f,
 				vk::False,
 				vk::CompareOp::eAlways,
 				0.0f,
@@ -175,9 +178,10 @@ namespace Lithen {
 		vk::SampleCountFlagBits numSamples,
 		vk::Format format,
 		vk::ImageUsageFlags usage,
-		vk::ImageAspectFlags aspectFlags)
+		vk::ImageAspectFlags aspectFlags,
+		bool createSampler)
 	{
-		return Texture{ context, width, height, 1, numSamples, format, vk::ImageTiling::eOptimal, usage, vk::MemoryPropertyFlagBits::eDeviceLocal, aspectFlags, false };
+		return Texture{ context, width, height, 1, numSamples, format, vk::ImageTiling::eOptimal, usage, vk::MemoryPropertyFlagBits::eDeviceLocal, aspectFlags, createSampler, vk::SamplerAddressMode::eClampToEdge };
 	}
 
 	vk::Format Texture::FindDepthFormat(const VKContext& context)
